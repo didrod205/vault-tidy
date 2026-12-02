@@ -4,6 +4,11 @@
 
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const DAILY_LIMIT = 150;
+// E:LAB Pro bundle: one key unlocks Pro in every E:LAB plugin. Device limit counts per plugin.
+const PLUGINS = new Set(["vault-tidy", "tapescript"]);
+const WHISPER = "@cf/openai/whisper-large-v3-turbo";
+const AUDIO_DAILY_SECONDS = 3 * 60 * 60; // 3 hours of transcription per key per day
+const MAX_CHUNK_B64 = 7_000_000; // ~150 s of 16 kHz mono 16-bit WAV
 const TAG_RE = /^[^\s!"#$%&'()*+,.:;<=>?@\[\]\\^`{|}~]+$/u;
 
 
@@ -16,11 +21,11 @@ async function sha(s) {
 }
 
 async function validateLicense(env, key, instance) {
-	if (!key || !instance) return { ok: false, error: "Missing license. Activate Vault Tidy Pro in the plugin settings." };
+	if (!key || !instance) return { ok: false, error: "Missing license. Activate E:LAB Pro in the plugin settings." };
 	if (env.DEV_KEY && key === env.DEV_KEY) return { ok: true, id: "dev" };
 	const rec = await getLic(env, key);
 	if (!rec) return { ok: false, error: "License not found." };
-	if (!ACTIVE.has(rec.status)) return { ok: false, error: "Your Vault Tidy Pro subscription is not active." };
+	if (!ACTIVE.has(rec.status)) return { ok: false, error: "Your E:LAB Pro (Vault Tidy Pro) subscription is not active." };
 	if (!rec.instances.some((i) => i.id === instance)) return { ok: false, error: "This device is not activated. Enter your license key again." };
 	return { ok: true, id: await sha(key) };
 }
@@ -33,6 +38,69 @@ async function useQuota(env, id) {
 	if (n >= DAILY_LIMIT) return { ok: false, remaining: 0 };
 	await env.QUOTA.put(k, String(n + 1), { expirationTtl: 60 * 60 * 30 });
 	return { ok: true, remaining: DAILY_LIMIT - n - 1 };
+}
+
+async function useAudioQuota(env, id, seconds) {
+	if (!env.QUOTA) return { ok: true, remaining: AUDIO_DAILY_SECONDS };
+	const day = new Date().toISOString().slice(0, 10);
+	const k = `a:${id}:${day}`;
+	const n = Number((await env.QUOTA.get(k)) ?? 0);
+	if (n + seconds > AUDIO_DAILY_SECONDS) return { ok: false, remaining: Math.max(0, AUDIO_DAILY_SECONDS - n) };
+	await env.QUOTA.put(k, String(n + seconds), { expirationTtl: 60 * 60 * 30 });
+	return { ok: true, remaining: AUDIO_DAILY_SECONDS - n - seconds };
+}
+
+function b64ToBytes(b64) {
+	const bin = atob(b64);
+	const out = new Uint8Array(bin.length);
+	for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+	return out;
+}
+
+async function transcribe(env, body) {
+	const r = await env.AI.run(WHISPER, {
+		audio: body.audio,
+		task: "transcribe",
+		...(body.language && /^[a-z]{2}$/.test(body.language) ? { language: body.language } : {}),
+		vad_filter: true,
+		condition_on_previous_text: false,
+		...(body.prompt ? { initial_prompt: String(body.prompt).slice(0, 400) } : {}),
+	});
+	const segments = (r?.segments ?? []).map((x) => ({ start: Number(x.start) || 0, end: Number(x.end) || 0, text: String(x.text ?? "").trim() })).filter((x) => x.text);
+	return { text: String(r?.text ?? "").trim(), language: r?.transcription_info?.language ?? null, segments };
+}
+
+const SUMMARY_SCHEMA = {
+	type: "object",
+	properties: {
+		points: { type: "array", items: { type: "string" } },
+		decisions: { type: "array", items: { type: "string" } },
+		actions: { type: "array", items: { type: "object", properties: { task: { type: "string" }, owner: { type: "string" } }, required: ["task"] } },
+		topics: { type: "array", items: { type: "string" } },
+	},
+	required: ["points", "decisions", "actions"],
+};
+
+async function summarize(env, body) {
+	const text = String(body.text ?? "").slice(0, 45000);
+	if (text.trim().length < 40) return { points: [], decisions: [], actions: [], topics: [] };
+	const kind = body.kind === "memo" ? "voice memo" : "meeting or conversation";
+	const system =
+		`You write notes from the transcript of a ${kind}. Write in the same language as the transcript. ` +
+		"points: 3-7 short bullet sentences with the main points, plain and factual, no filler. " +
+		"decisions: things that were clearly decided or agreed (empty if none). " +
+		"actions: concrete follow-up tasks someone committed to, phrased as a short imperative; owner = person's name only if stated, else empty. Never invent tasks. " +
+		"topics: 2-6 short topic labels. Answer only JSON.";
+	const strs = (a) => (Array.isArray(a) ? a.map((x) => String(x).trim()).filter((x) => /\p{L}/u.test(x)).slice(0, 30) : []);
+	let r = await ask(env, system, text, SUMMARY_SCHEMA);
+	if (!strs(r.points).length) r = await ask(env, system, text, SUMMARY_SCHEMA);
+	return {
+		points: strs(r.points).slice(0, 10),
+		decisions: strs(r.decisions),
+		actions: (Array.isArray(r.actions) ? r.actions : []).map((a) => ({ task: String(a?.task ?? a ?? "").trim(), owner: String(a?.owner ?? "").trim() })).filter((a) => a.task).slice(0, 30),
+		topics: strs(r.topics).slice(0, 6),
+		truncated: String(body.text ?? "").length > 45000,
+	};
 }
 
 async function ask(env, system, user, schema) {
@@ -228,7 +296,7 @@ async function getLic(env, key) {
 	if (!k) return null;
 	const rec = await env.DB.prepare("SELECT * FROM licenses WHERE key = ?").bind(k).first();
 	if (!rec) return null;
-	const inst = await env.DB.prepare("SELECT id, name, at FROM instances WHERE key = ?").bind(k).all();
+	const inst = await env.DB.prepare("SELECT id, name, at, plugin FROM instances WHERE key = ?").bind(k).all();
 	return { ...rec, instances: inst.results || [] };
 }
 function newKey() {
@@ -241,14 +309,15 @@ function newKey() {
 async function activate(env, b) {
 	const key = String(b.key ?? "").trim().toUpperCase();
 	const name = String(b.instance_name ?? "obsidian").slice(0, 100);
+	const plugin = PLUGINS.has(b.plugin) ? b.plugin : "vault-tidy";
 	if (!key) return json({ error: "Enter a license key." }, 400);
 	const rec = await getLic(env, key);
 	if (!rec) return json({ error: "License key not found. Check for typos or recover it at vault-tidy.elab-studio.com/support" }, 400);
 	if (!ACTIVE.has(rec.status)) return json({ error: "This subscription is not active." }, 400);
-	if (rec.instances.length >= MAX_DEVICES)
-		return json({ error: `This key is already active on ${MAX_DEVICES} devices. Deactivate one in its Vault Tidy settings first.` }, 400);
+	if (rec.instances.filter((i) => (i.plugin || "vault-tidy") === plugin).length >= MAX_DEVICES)
+		return json({ error: `This key is already active on ${MAX_DEVICES} devices for this plugin. Deactivate one in the plugin settings first.` }, 400);
 	const id = crypto.randomUUID();
-	await env.DB.prepare("INSERT INTO instances (id, key, name, at) VALUES (?, ?, ?, ?)").bind(id, key, name, Date.now()).run();
+	await env.DB.prepare("INSERT INTO instances (id, key, name, at, plugin) VALUES (?, ?, ?, ?, ?)").bind(id, key, name, Date.now(), plugin).run();
 	return json({ instanceId: id, email: rec.email, status: rec.status, plan: rec.plan });
 }
 
@@ -353,18 +422,38 @@ export default {
 		}
 		const lic = await validateLicense(env, req.headers.get("x-license-key"), req.headers.get("x-instance-id"));
 		if (!lic.ok) return json({ error: lic.error }, 401);
-		const q = await useQuota(env, lic.id);
-		if (!q.ok) return json({ error: "Daily AI limit reached. It resets at midnight UTC." }, 429);
 		let body;
 		try {
 			body = await req.json();
 		} catch {
 			return json({ error: "Bad request" }, 400);
 		}
+		if (url.pathname === "/v1/transcribe") {
+			const audio = typeof body.audio === "string" ? body.audio : "";
+			if (!audio || audio.length > MAX_CHUNK_B64) return json({ error: "Audio chunk missing or too large." }, 400);
+			let bytes;
+			try {
+				bytes = b64ToBytes(audio);
+			} catch {
+				return json({ error: "Audio is not valid base64." }, 400);
+			}
+			const seconds = Math.max(1, Math.ceil((bytes.length - 44) / 32000));
+			const aq = await useAudioQuota(env, lic.id, seconds);
+			if (!aq.ok) return json({ error: "Daily transcription limit reached (3 hours). It resets at midnight UTC.", limit: "audio" }, 429);
+			try {
+				return json({ ...(await transcribe(env, body)), remainingSeconds: aq.remaining });
+			} catch (e) {
+				console.error(e);
+				return json({ error: "The transcription service is busy. Please try again in a minute." }, 503);
+			}
+		}
+		const q = await useQuota(env, lic.id);
+		if (!q.ok) return json({ error: "Daily AI limit reached. It resets at midnight UTC.", limit: "ai" }, 429);
 		if (lic.id !== "dev") delete body.debug;
 		try {
 			if (url.pathname === "/v1/tag-merges") return json({ ...(await tagMerges(env, body)), remaining: q.remaining });
 			if (url.pathname === "/v1/suggest-tags") return json({ ...(await suggestTags(env, body)), remaining: q.remaining });
+			if (url.pathname === "/v1/summarize") return json({ ...(await summarize(env, body)), remaining: q.remaining });
 		} catch (e) {
 			console.error(e);
 			return json({ error: "The AI service is busy. Please try again in a minute." }, 503);

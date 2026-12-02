@@ -46,10 +46,16 @@ const home = page(
 </div>
 <p style="color:var(--muted);font-size:14px;margin-top:16px">Prices in USD. Taxes may apply depending on your country. ${cfg.refundDays}-day money-back guarantee. Our order process is conducted by our online reseller Paddle.com, the Merchant of Record for all orders.</p>
 <div class="shot" style="max-width:860px;margin-left:0"><img src="/img/pro-ai.png" alt="Vault Tidy Pro AI tools"></div>
+<h3 id="bundle" style="margin-top:40px">Plugins included with E:LAB Pro</h3>
+<p style="color:var(--muted);margin-top:-6px">One key unlocks Pro in every E:LAB plugin. Vault Tidy Pro is E:LAB Pro: if you already have a key, it works in all of these.</p>
+<div class="grid">
+<div class="card"><h3>Vault Tidy</h3><p>Clean up tags and properties. Pro: AI duplicate-tag finder and auto-tagging.</p><p style="margin-top:10px"><a href="https://community.obsidian.md/plugins/vault-tidy">Get the plugin</a></p></div>
+<div class="card"><h3>Tapescript</h3><p>Voice notes and meetings with clickable timestamps. Pro: transcripts with timestamps, AI summary and action items, 3 hours of audio a day.</p><p style="margin-top:10px"><a href="https://community.obsidian.md/plugins/tapescript">Get the plugin</a></p></div>
+</div>
 </div></section>
 <section class="faq"><div class="wrap"><h2>FAQ</h2>
 <details><summary>How do I activate Pro?</summary><p>After checkout your license key appears on the confirmation page. You can recover it anytime on the Support page with your email and order ID. In Obsidian open Settings → Vault Tidy → Enter license key.</p></details>
-<details><summary>What data is sent to the AI?</summary><p>Only tag names with counts, or the title and first 1,500 characters of the notes you choose to tag. Nothing is stored and nothing is used for training.</p></details>
+<details><summary>What data is sent to the AI?</summary><p>Vault Tidy: only tag names with counts, or the title and first 1,500 characters of the notes you choose to tag. Tapescript: the audio you choose to transcribe and the transcript text you summarize. Nothing is stored and nothing is used for training.</p></details>
 <details><summary>Can I cancel?</summary><p>Yes, anytime from the link in your receipt email. Pro keeps working until the end of the paid period.</p></details>
 <details><summary>Lost your license key?</summary><p><a href="/support/">Recover it here</a> with the email you used at checkout.</p></details>
 </div></section></main>`,
@@ -75,7 +81,7 @@ const privacy = legal(
 	"Privacy Policy",
 	`<p>This policy explains what data Vault Tidy ("we", E:LAB) processes.</p>
 <h2>Free plugin</h2><p>The free features run entirely on your device. No data leaves your computer, and there is no telemetry or analytics.</p>
-<h2>Pro features</h2><p>When you use an AI feature, the plugin sends to our API (hosted on Cloudflare) only: tag names with usage counts, or the title and the first 1,500 characters of the notes you selected. This content is processed by Cloudflare Workers AI to produce suggestions and is not stored or used for training. We keep a daily usage counter per license for fair use.</p>
+<h2>Pro features</h2><p>When you use an AI feature in Vault Tidy, the plugin sends to our API (hosted on Cloudflare) only: tag names with usage counts, or the title and the first 1,500 characters of the notes you selected. When you transcribe in Tapescript, the plugin sends the audio file you chose (converted to 16 kHz mono, in 2-minute pieces); when you summarize, it sends the transcript text. This content is processed by Cloudflare Workers AI to produce the result and is not stored or used for training. We keep a daily usage counter per license for fair use.</p>
 <h2>Licensing and payments</h2><p>Payments are processed by Paddle.com as Merchant of Record; see Paddle's privacy policy. We receive your email, country and subscription status to issue and validate your license key, and store a random device identifier for each activation.</p>
 <h2>Retention</h2><p>License records are kept while your subscription is active and up to 2 years after for tax and support purposes. You can ask us to delete them at any time.</p>
 <h2>Your rights</h2><p>You can request access, correction or deletion of your data by emailing <a href="mailto:${SUPPORT}">${SUPPORT}</a>.</p>`,
