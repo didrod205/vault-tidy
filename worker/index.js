@@ -5,7 +5,7 @@
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const DAILY_LIMIT = 150;
 // E:LAB Pro bundle: one key unlocks Pro in every E:LAB plugin. Device limit counts per plugin.
-const PLUGINS = new Set(["vault-tidy", "tapescript"]);
+const PLUGINS = new Set(["vault-tidy", "tapescript", "tighten"]);
 const WHISPER = "@cf/openai/whisper-large-v3-turbo";
 const AUDIO_DAILY_SECONDS = 3 * 60 * 60; // 3 hours of transcription per key per day
 const MAX_CHUNK_B64 = 7_000_000; // ~150 s of 16 kHz mono 16-bit WAV
@@ -103,13 +103,13 @@ async function summarize(env, body) {
 	};
 }
 
-async function ask(env, system, user, schema) {
+async function ask(env, system, user, schema, maxTokens = 2500) {
 	const out = await env.AI.run(MODEL, {
 		messages: [
 			{ role: "system", content: system },
 			{ role: "user", content: user },
 		],
-		max_tokens: 2500,
+		max_tokens: maxTokens,
 		temperature: 0.1,
 		response_format: { type: "json_schema", json_schema: schema },
 	});
@@ -118,6 +118,60 @@ async function ask(env, system, user, schema) {
 	const s = String(r ?? "");
 	const m = s.match(/\{[\s\S]*\}/);
 	return m ? JSON.parse(m[0]) : {};
+}
+
+// Tighten: AI grammar fixes and rewrites
+const REWRITE_MAX = 6000;
+const REWRITE_SCHEMA = { type: "object", properties: { text: { type: "string" } }, required: ["text"] };
+const REWRITE_TASKS = {
+	grammar: "Correct spelling, grammar and punctuation mistakes only. Keep the author's words, voice and sentence structure. Do not rephrase sentences that are already correct. If there are no mistakes, return the text unchanged.",
+	clarity: "Rewrite the text so it is clearer and easier to read: split overly long sentences, prefer active voice, replace vague or needlessly complex words with plain ones, cut filler. Keep every fact, the meaning, the tone and roughly the same length.",
+	shorter: "Make the text about a third shorter by cutting redundancy, filler and repetition. Keep every key fact and the author's tone.",
+	formal: "Rewrite the text in a more formal, professional tone suitable for work. Keep every fact and roughly the same length.",
+	friendly: "Rewrite the text in a warmer, friendlier, conversational tone. Keep every fact and roughly the same length.",
+};
+
+const SCRIPTS = [
+	["Korean", /[\uac00-\ud7a3]/g],
+	["Japanese", /[\u3040-\u30ff]/g],
+	["Chinese", /[\u4e00-\u9fff]/g],
+	["Russian or another Cyrillic-script language", /[\u0400-\u04ff]/g],
+	["Arabic", /[\u0600-\u06ff]/g],
+	["Greek", /[\u0370-\u03ff]/g],
+	["Hindi or another Devanagari-script language", /[\u0900-\u097f]/g],
+	["Thai", /[\u0e00-\u0e7f]/g],
+];
+function scriptOf(t) {
+	const letters = (t.match(/\p{L}/gu) ?? []).length || 1;
+	for (const [name, re] of SCRIPTS) if ((t.match(re) ?? []).length / letters > 0.3) return { name, re };
+	return null;
+}
+
+async function rewrite(env, body) {
+	const text = String(body.text ?? "");
+	const task = REWRITE_TASKS[body.mode] ?? REWRITE_TASKS.grammar;
+	if (!text.trim()) return { text };
+	const sc = scriptOf(text);
+	const lang = sc ? `The text is in ${sc.name}. Your output must be in ${sc.name} too. Never translate it into English. ` : "Write in the same language as the input; never translate. ";
+	const system =
+		"You are a careful copy editor. " + task + " " +
+		lang +
+		"Preserve Markdown exactly: headings, list markers, checkboxes, line breaks, [[wikilinks]], [links](urls), `inline code`, **bold** and *italics*, tags like #tag. " +
+		"The user message contains only the text to edit, between <text> tags. Reply with the edited text only: no introduction, no title, no notes, no quotes, no tags.";
+	const ok = (o) => o.trim() && (!sc || (o.match(sc.re) ?? []).length / ((o.match(/\p{L}/gu) ?? []).length || 1) > 0.3);
+	const user = `<text>\n${text.trim()}\n</text>`;
+	const clean = (o) => String(o ?? "").replace(/^\s*<text>\s*|\s*<\/text>\s*$/g, "");
+	const plain = async () => {
+		const o = await env.AI.run(MODEL, { messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: 3500, temperature: 0.1 });
+		return clean(typeof o?.response === "string" ? o.response : "");
+	};
+	let out = await plain();
+	if (!ok(out)) out = await plain();
+	if (!ok(out)) throw new Error("bad rewrite");
+	// keep the original leading/trailing whitespace
+	const lead = text.match(/^\s*/)[0];
+	const trail = text.match(/\s*$/)[0];
+	return { text: lead + out.trim() + trail };
 }
 
 const MERGE_SCHEMA = {
@@ -447,6 +501,7 @@ export default {
 				return json({ error: "The transcription service is busy. Please try again in a minute." }, 503);
 			}
 		}
+		if (url.pathname === "/v1/rewrite" && String(body.text ?? "").length > REWRITE_MAX) return json({ error: `Select up to ${REWRITE_MAX} characters at a time.` }, 413);
 		const q = await useQuota(env, lic.id);
 		if (!q.ok) return json({ error: "Daily AI limit reached. It resets at midnight UTC.", limit: "ai" }, 429);
 		if (lic.id !== "dev") delete body.debug;
@@ -454,6 +509,7 @@ export default {
 			if (url.pathname === "/v1/tag-merges") return json({ ...(await tagMerges(env, body)), remaining: q.remaining });
 			if (url.pathname === "/v1/suggest-tags") return json({ ...(await suggestTags(env, body)), remaining: q.remaining });
 			if (url.pathname === "/v1/summarize") return json({ ...(await summarize(env, body)), remaining: q.remaining });
+			if (url.pathname === "/v1/rewrite") return json({ ...(await rewrite(env, body)), remaining: q.remaining });
 		} catch (e) {
 			console.error(e);
 			return json({ error: "The AI service is busy. Please try again in a minute." }, 503);
