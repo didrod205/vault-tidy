@@ -6,7 +6,7 @@ import { renameKey, deleteKey, setValue, replaceValue } from "../core/props";
 import { replaceInNote, ReplaceOptions } from "../core/replace";
 import { findSimilarTags, MergeGroup } from "../core/similar";
 import { promptText } from "./modals";
-import { aiTagMerges, aiSuggestTags, ProError } from "../pro/api";
+import { aiTagMerges, aiSuggestTags } from "../pro/api";
 import { splitFrontmatter } from "../core/frontmatter";
 
 export const VIEW_TYPE = "vault-tidy-view";
@@ -325,12 +325,16 @@ export class TidyView extends ItemView {
 		ul.createEl("li", { text: "Suggest tags for untagged notes, using the tags you already have" });
 		ul.createEl("li", { text: "Only tag names and short note excerpts are sent. Nothing is stored." });
 		if (!pro) {
+			hero.createDiv({ cls: "vt-trial", text: `${this.plugin.trialText()}. No key needed, resets at midnight UTC.` });
 			new Setting(hero)
-				.addButton((b) => b.setButtonText("Get Pro").setCta().onClick(() => window.open(this.plugin.buyUrl())))
+				.addButton((b) => b.setButtonText("Get Pro").setCta().onClick(() => window.open(this.plugin.buyUrl("ai-tab"))))
 				.addButton((b) => b.setButtonText("I have a license key").onClick(() => this.plugin.promptActivate().then(() => this.render())));
-			return;
+		} else {
+			hero.createDiv({ cls: "vt-muted", text: `Licensed${this.plugin.settings.license?.email ? " to " + this.plugin.settings.license.email : ""}.` });
 		}
-		hero.createDiv({ cls: "vt-muted", text: `Licensed${this.plugin.settings.license?.email ? " to " + this.plugin.settings.license.email : ""}.` });
+		const afterAi = async (r: { trial?: { remaining: number } }) => {
+			if (r.trial) await this.plugin.setTrialLeft(r.trial.remaining);
+		};
 
 		// Synonym merges
 		const a = el.createDiv({ cls: "vt-card" });
@@ -341,14 +345,16 @@ export class TidyView extends ItemView {
 				.setButtonText(this.aiGroups ? "Run again" : "Find duplicates")
 				.setCta()
 				.onClick(async () => {
+					if (!this.plugin.canRunAi()) return;
 					b.setDisabled(true).setButtonText("Thinking…");
 					try {
 						const tags = collectTags(this.app).map((t) => ({ tag: t.tag, count: t.count }));
-						const res = await aiTagMerges(this.plugin.settings.license!, tags.slice(0, 3000));
+						const res = await aiTagMerges(this.plugin.auth(), tags.slice(0, 3000));
+						await afterAi(res);
 						this.aiGroups = res.groups.map((g) => ({ ...g, on: true }));
 						if (!this.aiGroups.length) new Notice("No duplicate tags found. Nice and tidy!");
 					} catch (e) {
-						new Notice(e instanceof ProError ? e.message : "AI request failed: " + (e as Error).message);
+						this.plugin.handleProError(e);
 					}
 					this.render();
 				}),
@@ -404,6 +410,7 @@ export class TidyView extends ItemView {
 						return !(c?.tags?.length || frontTags(c?.frontmatter).length);
 					});
 					if (!untagged.length) return new Notice("Every note in that folder already has tags.");
+					if (!this.plugin.canRunAi()) return;
 					b.setDisabled(true).setButtonText("Thinking…");
 					try {
 						const notes = [];
@@ -415,11 +422,12 @@ export class TidyView extends ItemView {
 							.sort((x, y) => y.count - x.count)
 							.slice(0, 400)
 							.map((t) => t.tag);
-						const res = await aiSuggestTags(this.plugin.settings.license!, vocab, notes, allowNew);
+						const res = await aiSuggestTags(this.plugin.auth(), vocab, notes, allowNew);
+						await afterAi(res);
 						this.aiTagResults = res.suggestions.filter((x) => x.tags.length).map((x) => ({ ...x, on: new Set(x.tags) }));
 						if (!this.aiTagResults.length) new Notice("No confident suggestions this time.");
 					} catch (e) {
-						new Notice(e instanceof ProError ? e.message : "AI request failed: " + (e as Error).message);
+						this.plugin.handleProError(e);
 					}
 					this.render();
 				}),

@@ -12,3 +12,6 @@ main.js
 .ghtoken
 .testlicense
 .paddle_*
+site.config.live.json
+site.config.sandbox.json
+worker/.wrangler/

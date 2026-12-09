@@ -1,15 +1,18 @@
-import { Notice, Plugin, PluginSettingTab, Setting, App, normalizePath } from "obsidian";
+import { Notice, Plugin, PluginSettingTab, Setting, App, Modal, normalizePath } from "obsidian";
 import { TidyView, VIEW_TYPE } from "./ui/view";
 import { HistoryStore, Plan, applyPlan, undoBatch, HistoryBatch } from "./engine";
 import { previewPlan, promptText } from "./ui/modals";
-import { License, activateLicense, deactivateLicense, BUY_URL, ProError } from "./pro/api";
+import { Auth, License, activateLicense, deactivateLicense, buyUrl, newTrialId, ProError, TRIAL_RUNS, utcDay } from "./pro/api";
 
 interface Settings {
 	license: License | null;
 	aiAllowNewTags: boolean;
+	trialId: string;
+	trialDay: string;
+	trialLeft: number;
 }
 
-const DEFAULTS: Settings = { license: null, aiAllowNewTags: true };
+const DEFAULTS: Settings = { license: null, aiAllowNewTags: true, trialId: "", trialDay: "", trialLeft: TRIAL_RUNS };
 
 export default class VaultTidyPlugin extends Plugin {
 	settings: Settings = DEFAULTS;
@@ -17,6 +20,10 @@ export default class VaultTidyPlugin extends Plugin {
 
 	async onload() {
 		await this.loadSettings();
+		if (!this.settings.trialId) {
+			this.settings.trialId = newTrialId();
+			await this.saveSettings();
+		}
 		this.history = new HistoryStore(this.app, normalizePath(`${this.manifest.dir}/history.json`));
 		await this.history.load();
 
@@ -52,8 +59,48 @@ export default class VaultTidyPlugin extends Plugin {
 		return !!this.settings.license?.instanceId;
 	}
 
-	buyUrl(): string {
-		return BUY_URL;
+	buyUrl(from: string): string {
+		return buyUrl(from);
+	}
+
+	/** Free trial AI runs left today (UTC), as last reported by the server. */
+	get trialLeft(): number {
+		return this.settings.trialDay === utcDay() ? this.settings.trialLeft : TRIAL_RUNS;
+	}
+
+	trialText(): string {
+		const n = this.trialLeft;
+		return n > 0 ? `Free trial: ${n} AI run${n === 1 ? "" : "s"} left today` : "Free trial used up for today";
+	}
+
+	auth(): Auth {
+		const l = this.settings.license;
+		return l?.instanceId ? { key: l.key, instanceId: l.instanceId } : { trialId: this.settings.trialId };
+	}
+
+	async setTrialLeft(n: number) {
+		this.settings.trialDay = utcDay();
+		this.settings.trialLeft = Math.max(0, n);
+		await this.saveSettings();
+	}
+
+	/** Free users: true if a trial run is left, otherwise shows the upgrade dialog. */
+	canRunAi(): boolean {
+		if (this.isPro() || this.trialLeft > 0) return true;
+		this.upgrade(`You have used today's free trial (${TRIAL_RUNS} AI runs). It comes back tomorrow (midnight UTC). Vault Tidy Pro gives you up to 150 AI requests a day. All other tools stay free.`, "limit");
+		return false;
+	}
+
+	upgrade(reason: string, from = "button") {
+		new UpgradeModal(this.app, this, reason, from).open();
+	}
+
+	/** Handles an AI error. Returns true if it was shown. */
+	handleProError(e: unknown) {
+		if (e instanceof ProError && e.status === 429 && (e.limit === "trial" || e.limit === "trial_busy")) {
+			if (e.limit === "trial") void this.setTrialLeft(e.trial?.remaining ?? 0);
+			this.upgrade(e.message + " All other tools stay free.", "limit");
+		} else new Notice(e instanceof ProError ? e.message : "AI request failed: " + (e as Error).message);
 	}
 
 	async promptActivate() {
@@ -127,7 +174,8 @@ class TidySettingTab extends PluginSettingTab {
 								this.display();
 							}),
 			)
-			.addExtraButton((b) => b.setIcon("external-link").setTooltip("Get Pro").onClick(() => window.open(BUY_URL)));
+			.addExtraButton((b) => b.setIcon("external-link").setTooltip("Get Pro").onClick(() => window.open(buyUrl("settings"))));
+		if (!lic) containerEl.createEl("p", { cls: "vt-muted vt-trial", text: `${this.plugin.trialText()} (no key needed, resets at midnight UTC). Open the AI tab in the Vault Tidy panel to try it.` });
 		new Setting(containerEl)
 			.setName("Clear history")
 			.setDesc("Removes saved undo snapshots (stored in the plugin folder).")
@@ -138,5 +186,44 @@ class TidySettingTab extends PluginSettingTab {
 					new Notice("History cleared.");
 				}),
 			);
+	}
+}
+
+class UpgradeModal extends Modal {
+	constructor(app: App, private plugin: VaultTidyPlugin, private reason: string, private from = "button") {
+		super(app);
+	}
+	onOpen() {
+		const c = this.contentEl;
+		this.titleEl.setText(this.from === "limit" ? "Free trial used up for today" : "This is a Vault Tidy Pro feature");
+		c.addClass("vt-upgrade");
+		c.createEl("p", { text: this.reason });
+		const ul = c.createEl("ul");
+		[
+			"AI duplicate finder for synonyms, abbreviations and translations",
+			"Suggest tags for untagged notes, using the tags you already have",
+			"Up to 150 AI requests a day, no API key needed",
+			"The same key also unlocks Tapescript Pro and Tighten Pro (E:LAB Pro)",
+		].forEach((t) => ul.createEl("li", { text: t }));
+		c.createEl("p", { cls: "vt-muted", text: "$4/month or $29/year. One key works in every E:LAB plugin. 30-day money-back guarantee." });
+		new Setting(c)
+			.addButton((b) =>
+				b.setButtonText("I have a key").onClick(() => {
+					this.close();
+					void this.plugin.promptActivate();
+				}),
+			)
+			.addButton((b) =>
+				b
+					.setButtonText("Get Pro")
+					.setCta()
+					.onClick(() => {
+						window.open(buyUrl(this.from));
+						this.close();
+					}),
+			);
+	}
+	onClose() {
+		this.contentEl.empty();
 	}
 }

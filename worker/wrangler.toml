@@ -22,7 +22,7 @@ run_worker_first = ["/v1/*", "/health", "/pro"]
 html_handling = "auto-trailing-slash"
 
 [vars]
-PADDLE_ENV = "sandbox"
+PADDLE_ENV = "production"
 
 [[d1_databases]]
 binding = "DB"

@@ -340,6 +340,114 @@ async function suggestTags(env, body) {
 	return { suggestions: out };
 }
 
+
+// ---------- Free daily Pro trial (no key) ----------
+// One place for every trial number. Days are UTC, like the licensed quota.
+export const TRIAL = {
+	limits: {
+		"vault-tidy": { ai: 3 }, // AI duplicate finder / tag suggestions runs
+		tighten: { ai: 3 }, // AI grammar fixes and rewrites
+		tapescript: { ai: 2, audio: 600 }, // summaries, and 10 minutes of transcription
+	},
+	ipFactor: 3, // one network (IP) may use 3x the per-install limit per plugin per day
+	globalCalls: 300, // all trial AI calls per day across every plugin (cost guard)
+	globalAudioSeconds: 4 * 60 * 60, // all trial transcription per day across every install
+};
+export const TRIAL_ROUTES = {
+	"/v1/tag-merges": ["vault-tidy", "ai"],
+	"/v1/suggest-tags": ["vault-tidy", "ai"],
+	"/v1/rewrite": ["tighten", "ai"],
+	"/v1/summarize": ["tapescript", "ai"],
+	"/v1/transcribe": ["tapescript", "audio"],
+};
+export const TRIAL_ID_RE = /^[A-Za-z0-9-]{16,64}$/;
+export const utcDay = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
+
+// store: { get(day, scope, k) -> number, add(day, scope, k, amount) }
+export async function trialCheck(store, { day, plugin, kind, amount = 1, install, ip }) {
+	const lim = TRIAL.limits[plugin]?.[kind];
+	if (!lim) return { ok: false, reason: "none", remaining: 0, limit: 0 };
+	const [usedI, usedP, usedG, usedA] = await Promise.all([
+		store.get(day, `i:${plugin}:${kind}`, install),
+		store.get(day, `p:${plugin}:${kind}`, ip),
+		store.get(day, "g:calls", "all"),
+		kind === "audio" ? store.get(day, "g:audio", "all") : 0,
+	]);
+	const left = Math.max(0, Math.min(lim - usedI, lim * TRIAL.ipFactor - usedP));
+	if (usedI + amount > lim) return { ok: false, reason: "install", remaining: Math.max(0, lim - usedI), limit: lim };
+	if (usedP + amount > lim * TRIAL.ipFactor) return { ok: false, reason: "ip", remaining: left, limit: lim };
+	if (usedG + 1 > TRIAL.globalCalls || (kind === "audio" && usedA + amount > TRIAL.globalAudioSeconds))
+		return { ok: false, reason: "busy", remaining: left, limit: lim };
+	return { ok: true, remaining: Math.max(0, Math.min(lim - usedI, lim * TRIAL.ipFactor - usedP) - amount), limit: lim };
+}
+
+export async function trialCommit(store, { day, plugin, kind, amount = 1, install, ip }, sign = 1) {
+	const ops = [store.add(day, `i:${plugin}:${kind}`, install, sign * amount), store.add(day, `p:${plugin}:${kind}`, ip, sign * amount)];
+	if (sign > 0) {
+		ops.push(store.add(day, "g:calls", "all", 1));
+		if (kind === "audio") ops.push(store.add(day, "g:audio", "all", amount));
+	}
+	await Promise.all(ops);
+}
+
+export async function trialStatus(store, { day, plugin, install, ip }) {
+	const out = { plugin, day, resets: "midnight UTC" };
+	const g = await store.get(day, "g:calls", "all");
+	out.busy = g >= TRIAL.globalCalls;
+	for (const [kind, lim] of Object.entries(TRIAL.limits[plugin] ?? {})) {
+		const [i, p] = await Promise.all([store.get(day, `i:${plugin}:${kind}`, install), store.get(day, `p:${plugin}:${kind}`, ip)]);
+		out[kind] = { limit: lim, remaining: Math.max(0, Math.min(lim - i, lim * TRIAL.ipFactor - p)) };
+	}
+	return out;
+}
+
+export function d1Store(db) {
+	return {
+		async get(day, scope, k) {
+			const r = await db.prepare("SELECT n FROM trial_usage WHERE day = ? AND scope = ? AND k = ?").bind(day, scope, k).first();
+			return Number(r?.n ?? 0);
+		},
+		async add(day, scope, k, amount) {
+			await db
+				.prepare("INSERT INTO trial_usage (day, scope, k, n) VALUES (?, ?, ?, ?) ON CONFLICT(day, scope, k) DO UPDATE SET n = MAX(0, n + excluded.n)")
+				.bind(day, scope, k, amount)
+				.run();
+		},
+	};
+}
+
+// ---------- Anonymous counters (no IP, no ids, no personal data) ----------
+const SLUG_RE = /^[a-z0-9_-]{1,32}$/;
+export const slug = (s, d) => (SLUG_RE.test(String(s ?? "").toLowerCase()) ? String(s).toLowerCase() : d);
+const BOT_RE = /bot|crawl|spider|slurp|preview|facebookexternalhit|curl\/|wget|python-requests|headless/i;
+async function bump(env, kind, a = "", b = "") {
+	try {
+		await env.DB.prepare("INSERT INTO stats (day, kind, a, b, n) VALUES (?, ?, ?, ?, 1) ON CONFLICT(day, kind, a, b) DO UPDATE SET n = n + 1").bind(utcDay(), kind, a, b).run();
+	} catch (e) {
+		console.error("stats", e);
+	}
+}
+
+async function statsReport(env, days) {
+	const since = utcDay(Date.now() - (days - 1) * 86400000);
+	const rows = (await env.DB.prepare("SELECT day, kind, a, b, n FROM stats WHERE day >= ? ORDER BY day DESC, kind, a, b").bind(since).all()).results || [];
+	const usage = (await env.DB.prepare("SELECT day, scope, SUM(n) AS n, COUNT(*) AS c FROM trial_usage WHERE day >= ? AND scope LIKE 'i:%' GROUP BY day, scope").bind(since).all()).results || [];
+	const NAMES = { pro_click: "pro_clicks", checkout_open: "checkout_opens", trial_use: "trial_uses", trial_exhausted: "trial_exhausted", trial_busy: "trial_busy" };
+	const byDay = {};
+	const totals = {};
+	for (const r of rows) {
+		const name = NAMES[r.kind] || r.kind;
+		const k = r.b ? `${r.a}/${r.b}` : r.a;
+		((byDay[r.day] ??= {})[name] ??= {})[k] = r.n;
+		(totals[name] ??= {})[k] = (totals[name][k] ?? 0) + r.n;
+	}
+	for (const u of usage) {
+		const [, plugin, kind] = u.scope.split(":");
+		((byDay[u.day] ??= {}).trial_installs ??= {})[`${plugin}/${kind}`] = u.c;
+	}
+	return { since, until: utcDay(), days: Object.entries(byDay).map(([day, v]) => ({ day, ...v })), totals, trialConfig: TRIAL };
+}
+
 // ---------- Licensing (our own store, fed by Paddle webhooks) ----------
 // The plugin only talks to this API, so the payment provider can change without a plugin update.
 const ACTIVE = new Set(["active", "trialing", "past_due"]);
@@ -447,14 +555,116 @@ async function paddleWebhook(env, req) {
 	return json({ ok: true });
 }
 
+async function readJson(req) {
+	try {
+		return await req.json();
+	} catch {
+		return null;
+	}
+}
+
+async function runAi(env, path, body) {
+	if (path === "/v1/tag-merges") return tagMerges(env, body);
+	if (path === "/v1/suggest-tags") return suggestTags(env, body);
+	if (path === "/v1/summarize") return summarize(env, body);
+	if (path === "/v1/rewrite") return rewrite(env, body);
+	return null;
+}
+
+function audioSeconds(body) {
+	const audio = typeof body.audio === "string" ? body.audio : "";
+	if (!audio || audio.length > MAX_CHUNK_B64) return { error: json({ error: "Audio chunk missing or too large." }, 400) };
+	let bytes;
+	try {
+		bytes = b64ToBytes(audio);
+	} catch {
+		return { error: json({ error: "Audio is not valid base64." }, 400) };
+	}
+	return { seconds: Math.max(1, Math.ceil((bytes.length - 44) / 32000)) };
+}
+
+const TRIAL_LABEL = { "vault-tidy": "AI runs", tighten: "AI rewrites", tapescript: "summaries" };
+
+async function trialRequest(env, req, url, install) {
+	const route = TRIAL_ROUTES[url.pathname];
+	if (!route) return json({ error: "Not found" }, 404);
+	const [plugin, kind] = route;
+	const body = await readJson(req);
+	if (!body) return json({ error: "Bad request" }, 400);
+	let amount = 1;
+	if (kind === "audio") {
+		const a = audioSeconds(body);
+		if (a.error) return a.error;
+		amount = a.seconds;
+	}
+	if (url.pathname === "/v1/rewrite" && String(body.text ?? "").length > REWRITE_MAX) return json({ error: `Select up to ${REWRITE_MAX} characters at a time.` }, 413);
+	const day = utcDay();
+	const ipRaw = req.headers.get("cf-connecting-ip") || "unknown";
+	const q = { day, plugin, kind, amount, install: await sha(`trial:${install}`), ip: await sha(`ip:${day}:${ipRaw}`) };
+	const store = d1Store(env.DB);
+	if (Math.random() < 0.02) env.DB.prepare("DELETE FROM trial_usage WHERE day < ?").bind(utcDay(Date.now() - 2 * 86400000)).run().catch(() => {});
+	const c = await trialCheck(store, q);
+	const trialInfo = (remaining) => ({ kind, limit: c.limit, remaining, unit: kind === "audio" ? "seconds" : "runs" });
+	if (!c.ok) {
+		if (c.reason === "busy") {
+			await bump(env, "trial_busy", plugin, kind);
+			return json({ error: "The free trial is busy today. Please try again tomorrow, or get E:LAB Pro for full daily use.", limit: "trial_busy", trial: trialInfo(c.remaining) }, 429);
+		}
+		await bump(env, "trial_exhausted", plugin, c.reason);
+		const what = kind === "audio" ? `${Math.round(c.limit / 60)} minutes of transcription` : `${c.limit} ${TRIAL_LABEL[plugin]}`;
+		const left = kind === "audio" && c.remaining > 0 ? ` You have ${Math.floor(c.remaining / 60)} min ${c.remaining % 60} s left today, this piece is longer.` : "";
+		return json({ error: `Your free trial for today (${what}) is used up.${left} It resets at midnight UTC. E:LAB Pro removes the trial limit.`, limit: "trial", trial: trialInfo(c.remaining) }, 429);
+	}
+	await trialCommit(store, q, 1);
+	try {
+		if (kind === "audio") {
+			const r = await transcribe(env, body);
+			await bump(env, "trial_use", plugin, kind);
+			return json({ ...r, remainingSeconds: c.remaining, trial: trialInfo(c.remaining) });
+		}
+		const r = await runAi(env, url.pathname, { ...body, debug: undefined });
+		await bump(env, "trial_use", plugin, kind);
+		return json({ ...r, remaining: c.remaining, trial: trialInfo(c.remaining) });
+	} catch (e) {
+		console.error(e);
+		await trialCommit(store, q, -1); // give the run back if the AI failed
+		return json({ error: kind === "audio" ? "The transcription service is busy. Please try again in a minute." : "The AI service is busy. Please try again in a minute." }, 503);
+	}
+}
+
 export default {
 	async fetch(req, env) {
 		const url = new URL(req.url);
-		if (req.method === "OPTIONS") return new Response(null, { headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "POST" } });
+		if (req.method === "OPTIONS") return new Response(null, { headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, POST" } });
 		if (url.pathname === "/health") return json({ ok: true });
-		if (url.pathname === "/pro") return Response.redirect("https://vault-tidy.elab-studio.com/#pricing", 302);
+		if (url.pathname === "/pro") {
+			const src = slug(url.searchParams.get("src"), "direct");
+			const from = slug(url.searchParams.get("from"), "none");
+			if (!BOT_RE.test(req.headers.get("user-agent") || "") || url.searchParams.has("t")) await bump(env, "pro_click", src, from);
+			return Response.redirect(`https://vault-tidy.elab-studio.com/?src=${encodeURIComponent(src)}#pricing`, 302);
+		}
 		if (url.pathname === "/v1/license/by-transaction") return byTransaction(env, url.searchParams.get("txn"));
+		if (url.pathname === "/v1/stats" && req.method === "GET") {
+			const k = req.headers.get("x-dev-key") || "";
+			if (!env.DEV_KEY || k !== env.DEV_KEY) return json({ error: "Unauthorized" }, 401);
+			const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 14));
+			return json(await statsReport(env, days));
+		}
+		if (url.pathname === "/v1/trial/status" && req.method === "GET") {
+			const plugin = url.searchParams.get("plugin");
+			const install = url.searchParams.get("id") || "";
+			if (!TRIAL.limits[plugin] || !TRIAL_ID_RE.test(install)) return json({ error: "Bad request" }, 400);
+			const day = utcDay();
+			const ipRaw = req.headers.get("cf-connecting-ip") || "unknown";
+			return json(await trialStatus(d1Store(env.DB), { day, plugin, install: await sha(`trial:${install}`), ip: await sha(`ip:${day}:${ipRaw}`) }));
+		}
 		if (req.method !== "POST") return json({ error: "Not found" }, 404);
+		if (url.pathname === "/v1/event") {
+			const b = (await readJson(req)) || {};
+			if (b.event === "checkout_open") await bump(env, "checkout_open", slug(b.src, "direct"), b.plan === "monthly" || b.plan === "yearly" ? b.plan : "unknown");
+			else return json({ error: "Unknown event" }, 400);
+			return json({ ok: true });
+		}
 		if (url.pathname === "/v1/paddle/webhook") return paddleWebhook(env, req);
 		if (url.pathname === "/v1/license/recover") {
 			let b;
@@ -473,6 +683,12 @@ export default {
 				return json({ error: "Bad request" }, 400);
 			}
 			return url.pathname.endsWith("activate") && !url.pathname.endsWith("deactivate") ? activate(env, b) : deactivate(env, b);
+		}
+		// Free daily trial: no license key, a random per-install id instead.
+		const trialId = req.headers.get("x-trial-id");
+		if (!req.headers.get("x-license-key") && trialId) {
+			if (!TRIAL_ID_RE.test(trialId)) return json({ error: "Bad trial id." }, 400);
+			return trialRequest(env, req, url, trialId);
 		}
 		const lic = await validateLicense(env, req.headers.get("x-license-key"), req.headers.get("x-instance-id"));
 		if (!lic.ok) return json({ error: lic.error }, 401);

@@ -1,11 +1,14 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Vault Tidy: clean up tags and properties in Obsidian</title><meta name="description" content="Rename, merge and delete tags, bulk-edit properties and find & replace across your Obsidian vault. Preview every change, undo anything. Optional AI Pro."><link rel="stylesheet" href="/site.css">
 <meta property="og:title" content="Vault Tidy: clean up tags and properties in Obsidian"><meta property="og:description" content="Rename, merge and delete tags, bulk-edit properties and find & replace across your Obsidian vault. Preview every change, undo anything. Optional AI Pro."><meta property="og:image" content="/img/free-tags.png"><script src="https://cdn.paddle.com/paddle/v2/paddle.js"></script><script>
-Paddle.Environment.set("sandbox");
-Paddle.Initialize({ token: "test_99efebdd63778a5ecf7f34c8991", eventCallback: function (e) {
+
+Paddle.Initialize({ token: "live_6e03d7c113017f5f5aaaa38530d", eventCallback: function (e) {
   if (e.name === "checkout.completed" && e.data && e.data.transaction_id) location.href = "/thanks/?txn=" + encodeURIComponent(e.data.transaction_id);
 }});
-function buy(priceId){ Paddle.Checkout.open({ items: [{ priceId: priceId, quantity: 1 }], settings: { displayMode: "overlay", theme: "dark" } }); }
+function proSrc(){ var q = new URLSearchParams(location.search).get("src"); if (q && /^[a-z0-9_-]{1,32}$/i.test(q)) { try { sessionStorage.setItem("src", q.toLowerCase()); } catch (e) {} return q.toLowerCase(); } try { return sessionStorage.getItem("src") || "site"; } catch (e) { return "site"; } }
+proSrc();
+function buy(priceId, plan){ var src = proSrc(); try { fetch("/v1/event", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ event: "checkout_open", src: src, plan: plan }), keepalive: true }); } catch (e) {}
+  Paddle.Checkout.open({ items: [{ priceId: priceId, quantity: 1 }], customData: { src: src }, settings: { displayMode: "overlay", theme: "dark" } }); }
 </script></head>
 <body><header><div class="wrap"><a class="brand" href="/"><span class="logo">✦</span>Vault Tidy</a><nav><a href="/#features">Features</a><a href="/#pricing">Pricing</a><a href="/support/">Support</a></nav></div></header><main>
 <div class="wrap hero"><h1>Your Obsidian vault,<br>finally tidy.</h1>
@@ -22,15 +25,23 @@ function buy(priceId){ Paddle.Checkout.open({ items: [{ priceId: priceId, quanti
 </div></div></section>
 <section id="pricing"><div class="wrap"><h2>Vault Tidy Pro</h2><p style="color:var(--muted);margin-top:-12px">AI that understands what your tags mean. No API key, nothing to set up.</p>
 <div class="price">
-<div class="card"><div class="tag">Most popular</div><div class="amount">$29 <small>/ year</small></div><ul><li>AI synonym and duplicate tag finder</li><li>Auto-tag untagged notes</li><li>Up to 3 devices</li><li>Save 40% vs monthly</li></ul><a class="btn primary" href="#pricing" onclick="event.preventDefault();buy('pri_01m812sz6z4g156swbe7s72der')">Get Pro yearly</a></div>
-<div class="card"><div class="amount">$4 <small>/ month</small></div><ul><li>Everything in Pro</li><li>Cancel anytime</li><li>Up to 3 devices</li></ul><a class="btn" href="#pricing" onclick="event.preventDefault();buy('pri_01m812syy12th1t6dtg07jxr98')">Get Pro monthly</a></div>
+<div class="card"><div class="tag">Most popular</div><div class="amount">$29 <small>/ year</small></div><ul><li>AI synonym and duplicate tag finder</li><li>Auto-tag untagged notes</li><li>Up to 3 devices</li><li>Save 40% vs monthly</li></ul><a class="btn primary" href="#pricing" onclick="event.preventDefault();buy('pri_01m813qzq6mttwkxjnafczw1d2','yearly')">Get Pro yearly</a></div>
+<div class="card"><div class="amount">$4 <small>/ month</small></div><ul><li>Everything in Pro</li><li>Cancel anytime</li><li>Up to 3 devices</li></ul><a class="btn" href="#pricing" onclick="event.preventDefault();buy('pri_01m813qzekycsnpjgrgfh13n6r','monthly')">Get Pro monthly</a></div>
 </div>
 <p style="color:var(--muted);font-size:14px;margin-top:16px">Prices in USD. Taxes may apply depending on your country. 30-day money-back guarantee. Our order process is conducted by our online reseller Paddle.com, the Merchant of Record for all orders.</p>
 <div class="shot" style="max-width:860px;margin-left:0"><img src="/img/pro-ai.png" alt="Vault Tidy Pro AI tools"></div>
+<h3 id="bundle" style="margin-top:40px">Plugins included with E:LAB Pro</h3>
+<p style="color:var(--muted);margin-top:-6px">One key unlocks Pro in every E:LAB plugin. Vault Tidy Pro is E:LAB Pro: if you already have a key, it works in all of these.</p>
+<div class="grid">
+<div class="card"><h3>Vault Tidy</h3><p>Clean up tags and properties. Pro: AI duplicate-tag finder and auto-tagging.</p><p style="margin-top:10px"><a href="https://community.obsidian.md/plugins/vault-tidy">Get the plugin</a></p></div>
+<div class="card"><h3>Tapescript</h3><p>Voice notes and meetings with clickable timestamps. Pro: transcripts with timestamps, AI summary and action items, 3 hours of audio a day.</p><p style="margin-top:10px"><a href="https://community.obsidian.md/plugins/tapescript">Get the plugin</a></p></div>
+<div class="card"><h3>Tighten</h3><p>Style checks for clearer writing: long sentences, passive voice, filler, readability grade. Pro: AI grammar fixes and rewrites (clearer, shorter, formal, friendly) shown as a diff, 150 AI requests a day.</p><p style="margin-top:10px"><a href="https://community.obsidian.md/plugins/tighten">Get the plugin</a></p></div>
+</div>
 </div></section>
 <section class="faq"><div class="wrap"><h2>FAQ</h2>
 <details><summary>How do I activate Pro?</summary><p>After checkout your license key appears on the confirmation page. You can recover it anytime on the Support page with your email and order ID. In Obsidian open Settings → Vault Tidy → Enter license key.</p></details>
-<details><summary>What data is sent to the AI?</summary><p>Only tag names with counts, or the title and first 1,500 characters of the notes you choose to tag. Nothing is stored and nothing is used for training.</p></details>
+<details><summary>Can I try Pro for free?</summary><p>Yes. Without a key every E:LAB plugin gives you a small free Pro trial each day: 3 AI runs in Vault Tidy, 3 AI rewrites in Tighten, and 10 minutes of transcription plus 2 summaries in Tapescript. It resets at midnight UTC. No signup, no card.</p></details>
+<details><summary>What data is sent to the AI?</summary><p>Vault Tidy: only tag names with counts, or the title and first 1,500 characters of the notes you choose to tag. Tapescript: the audio you choose to transcribe and the transcript text you summarize. Tighten: only the text you select (or the current line) when you run a rewrite. Nothing is stored and nothing is used for training.</p></details>
 <details><summary>Can I cancel?</summary><p>Yes, anytime from the link in your receipt email. Pro keeps working until the end of the paid period.</p></details>
 <details><summary>Lost your license key?</summary><p><a href="/support/">Recover it here</a> with the email you used at checkout.</p></details>
 </div></section></main><footer><div class="wrap"><div>© 2026 E:LAB. Vault Tidy is an independent plugin and is not affiliated with Obsidian.</div><div><a href="/terms/">Terms of Service</a> · <a href="/privacy/">Privacy Policy</a> · <a href="/refund/">Refund Policy</a> · <a href="/support/">Contact</a></div></div></footer></body></html>

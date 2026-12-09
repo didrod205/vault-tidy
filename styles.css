@@ -53,3 +53,4 @@ button.vt-chip { cursor: pointer; }
 .vt-arrow { color: var(--text-faint); margin: 0 2px; }
 .vt-suggest-row.vt-grid.vt-grid-ai { grid-template-columns: auto 1fr; }
 .vt-target { width: 150px; height: 26px; font-size: var(--font-ui-small); }
+.vt-trial { font-size: var(--font-ui-small); color: var(--text-accent); margin: 6px 0; }

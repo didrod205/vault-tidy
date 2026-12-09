@@ -19,7 +19,10 @@ ${cfg.environment === "sandbox" ? 'Paddle.Environment.set("sandbox");' : ""}
 Paddle.Initialize({ token: ${JSON.stringify(cfg.paddleClientToken)}, eventCallback: function (e) {
   if (e.name === "checkout.completed" && e.data && e.data.transaction_id) location.href = "/thanks/?txn=" + encodeURIComponent(e.data.transaction_id);
 }});
-function buy(priceId){ Paddle.Checkout.open({ items: [{ priceId: priceId, quantity: 1 }], settings: { displayMode: "overlay", theme: "dark" } }); }
+function proSrc(){ var q = new URLSearchParams(location.search).get("src"); if (q && /^[a-z0-9_-]{1,32}$/i.test(q)) { try { sessionStorage.setItem("src", q.toLowerCase()); } catch (e) {} return q.toLowerCase(); } try { return sessionStorage.getItem("src") || "site"; } catch (e) { return "site"; } }
+proSrc();
+function buy(priceId, plan){ var src = proSrc(); try { fetch("/v1/event", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ event: "checkout_open", src: src, plan: plan }), keepalive: true }); } catch (e) {}
+  Paddle.Checkout.open({ items: [{ priceId: priceId, quantity: 1 }], customData: { src: src }, settings: { displayMode: "overlay", theme: "dark" } }); }
 </script>`
 	: `<script>function buy(){ alert("Checkout opens very soon. Thanks for your interest!"); }</script>`;
 
@@ -41,8 +44,8 @@ const home = page(
 </div></div></section>
 <section id="pricing"><div class="wrap"><h2>Vault Tidy Pro</h2><p style="color:var(--muted);margin-top:-12px">AI that understands what your tags mean. No API key, nothing to set up.</p>
 <div class="price">
-<div class="card"><div class="tag">Most popular</div><div class="amount">$${cfg.yearlyPrice} <small>/ year</small></div><ul><li>AI synonym and duplicate tag finder</li><li>Auto-tag untagged notes</li><li>Up to 3 devices</li><li>Save ${Math.round((1 - cfg.yearlyPrice / (cfg.monthlyPrice * 12)) * 100)}% vs monthly</li></ul><a class="btn primary" href="#pricing" onclick="event.preventDefault();buy('${cfg.priceYearly || ""}')">Get Pro yearly</a></div>
-<div class="card"><div class="amount">$${cfg.monthlyPrice} <small>/ month</small></div><ul><li>Everything in Pro</li><li>Cancel anytime</li><li>Up to 3 devices</li></ul><a class="btn" href="#pricing" onclick="event.preventDefault();buy('${cfg.priceMonthly || ""}')">Get Pro monthly</a></div>
+<div class="card"><div class="tag">Most popular</div><div class="amount">$${cfg.yearlyPrice} <small>/ year</small></div><ul><li>AI synonym and duplicate tag finder</li><li>Auto-tag untagged notes</li><li>Up to 3 devices</li><li>Save ${Math.round((1 - cfg.yearlyPrice / (cfg.monthlyPrice * 12)) * 100)}% vs monthly</li></ul><a class="btn primary" href="#pricing" onclick="event.preventDefault();buy('${cfg.priceYearly || ""}','yearly')">Get Pro yearly</a></div>
+<div class="card"><div class="amount">$${cfg.monthlyPrice} <small>/ month</small></div><ul><li>Everything in Pro</li><li>Cancel anytime</li><li>Up to 3 devices</li></ul><a class="btn" href="#pricing" onclick="event.preventDefault();buy('${cfg.priceMonthly || ""}','monthly')">Get Pro monthly</a></div>
 </div>
 <p style="color:var(--muted);font-size:14px;margin-top:16px">Prices in USD. Taxes may apply depending on your country. ${cfg.refundDays}-day money-back guarantee. Our order process is conducted by our online reseller Paddle.com, the Merchant of Record for all orders.</p>
 <div class="shot" style="max-width:860px;margin-left:0"><img src="/img/pro-ai.png" alt="Vault Tidy Pro AI tools"></div>
@@ -56,6 +59,7 @@ const home = page(
 </div></section>
 <section class="faq"><div class="wrap"><h2>FAQ</h2>
 <details><summary>How do I activate Pro?</summary><p>After checkout your license key appears on the confirmation page. You can recover it anytime on the Support page with your email and order ID. In Obsidian open Settings → Vault Tidy → Enter license key.</p></details>
+<details><summary>Can I try Pro for free?</summary><p>Yes. Without a key every E:LAB plugin gives you a small free Pro trial each day: 3 AI runs in Vault Tidy, 3 AI rewrites in Tighten, and 10 minutes of transcription plus 2 summaries in Tapescript. It resets at midnight UTC. No signup, no card.</p></details>
 <details><summary>What data is sent to the AI?</summary><p>Vault Tidy: only tag names with counts, or the title and first 1,500 characters of the notes you choose to tag. Tapescript: the audio you choose to transcribe and the transcript text you summarize. Tighten: only the text you select (or the current line) when you run a rewrite. Nothing is stored and nothing is used for training.</p></details>
 <details><summary>Can I cancel?</summary><p>Yes, anytime from the link in your receipt email. Pro keeps working until the end of the paid period.</p></details>
 <details><summary>Lost your license key?</summary><p><a href="/support/">Recover it here</a> with the email you used at checkout.</p></details>
@@ -83,6 +87,8 @@ const privacy = legal(
 	`<p>This policy explains what data Vault Tidy ("we", E:LAB) processes.</p>
 <h2>Free plugin</h2><p>The free features run entirely on your device. No data leaves your computer, and there is no telemetry or analytics.</p>
 <h2>Pro features</h2><p>When you use an AI feature in Vault Tidy, the plugin sends to our API (hosted on Cloudflare) only: tag names with usage counts, or the title and the first 1,500 characters of the notes you selected. When you transcribe in Tapescript, the plugin sends the audio file you chose (converted to 16 kHz mono, in 2-minute pieces); when you summarize, it sends the transcript text. When you run an AI rewrite in Tighten, the plugin sends only the selected text or the current line (up to 6,000 characters). This content is processed by Cloudflare Workers AI to produce the result and is not stored or used for training. We keep a daily usage counter per license for fair use.</p>
+<h2>Free daily trial</h2><p>If you use a Pro feature without a license key, the plugin sends the same content as above plus a random install ID that the plugin created on your device (it is not linked to your name, email or vault). To enforce the daily trial limit we keep, per day, a usage counter for that install ID and for a one-way hash of your IP address. These counters contain no content and are deleted after 2 days.</p>
+<h2>Upgrade link and checkout counts</h2><p>When you click a "Get Pro" link in a plugin it opens vault-tidy.elab-studio.com/pro with the plugin name and the place of the link (for example settings or the upgrade dialog). When you open the checkout on this site we count which plan was opened. We only store daily totals (date, plugin, link place or plan, count). No IP address, cookie, device ID or other personal data is stored with these counts. The plugins send nothing in the background: no telemetry, analytics or advertising.</p>
 <h2>Licensing and payments</h2><p>Payments are processed by Paddle.com as Merchant of Record; see Paddle's privacy policy. We receive your email, country and subscription status to issue and validate your license key, and store a random device identifier for each activation.</p>
 <h2>Retention</h2><p>License records are kept while your subscription is active and up to 2 years after for tax and support purposes. You can ask us to delete them at any time.</p>
 <h2>Your rights</h2><p>You can request access, correction or deletion of your data by emailing <a href="mailto:${SUPPORT}">${SUPPORT}</a>.</p>`,
