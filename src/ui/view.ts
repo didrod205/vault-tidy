@@ -91,16 +91,9 @@ export class TidyView extends ItemView {
 				b.onclick = () => this.runMerges([g], `Merge into #${g.target}`);
 			}
 			if (suggestions.length > 8) box.createDiv({ cls: "vt-muted", text: `+${suggestions.length - 8} more in "Review all"` });
-			if (!this.plugin.isPro()) {
-				const up = box.createDiv({ cls: "vt-muted vt-upsell" });
-				up.setText("Want synonyms too (e.g. #ml and #machine-learning)? ");
-				const a = up.createEl("a", { text: "AI duplicate finder", href: "#" });
-				a.onclick = (e) => {
-					e.preventDefault();
-					this.tab = "ai";
-					this.render();
-				};
-			}
+			if (!this.plugin.isPro()) this.aiHint(box, "Want synonyms too (e.g. #ml and #machine-learning)? ");
+		} else if (tags.length >= 15 && !this.plugin.isPro()) {
+			this.aiHint(el, "No spelling duplicates found. Tags that mean the same thing (e.g. #ml and #machine-learning) need the AI finder. ");
 		}
 
 		const tools = el.createDiv({ cls: "vt-toolbar" });
@@ -164,6 +157,25 @@ export class TidyView extends ItemView {
 		};
 		drawList();
 		drawSel();
+	}
+
+	/** One line that points to the AI tab, where free users have a few runs a day. */
+	aiHint(parent: HTMLElement, text: string) {
+		const up = parent.createDiv({ cls: "vt-muted vt-upsell" });
+		up.setText(text);
+		const a = up.createEl("a", { text: this.plugin.trialLeft > 0 ? `Try it free (${this.plugin.trialLeft} left today)` : "See the AI finder", href: "#" });
+		a.onclick = (e) => {
+			e.preventDefault();
+			this.tab = "ai";
+			this.render();
+		};
+	}
+
+	/** Shown right under an AI result for free users. */
+	trialLine(parent: HTMLElement) {
+		if (this.plugin.isPro()) return;
+		const p = parent.createDiv({ cls: "vt-trial", text: `${this.plugin.trialText()}. ` });
+		p.createEl("a", { text: "Get 150 a day with Pro", href: this.plugin.buyUrl("result") });
 	}
 
 	tagRow(list: HTMLElement, t: TagStat, onSel: () => void) {
@@ -325,6 +337,7 @@ export class TidyView extends ItemView {
 		ul.createEl("li", { text: "Suggest tags for untagged notes, using the tags you already have" });
 		ul.createEl("li", { text: "Only tag names and short note excerpts are sent. Nothing is stored." });
 		if (!pro) {
+			hero.createDiv({ cls: "vt-muted", text: "$29/year ($2.42 a month) or $4/month. 30-day money-back guarantee." });
 			hero.createDiv({ cls: "vt-trial", text: `${this.plugin.trialText()}. No key needed, resets at midnight UTC.` });
 			new Setting(hero)
 				.addButton((b) => b.setButtonText("Get Pro").setCta().onClick(() => window.open(this.plugin.buyUrl("ai-tab"))))
@@ -382,6 +395,7 @@ export class TidyView extends ItemView {
 						if (on.length) void this.runMerges(on, `AI: merge ${on.length} tag group${on.length === 1 ? "" : "s"}`);
 					}),
 			);
+			this.trialLine(a);
 		}
 
 		// Tag suggestions
@@ -455,6 +469,7 @@ export class TidyView extends ItemView {
 						this.aiTagResults = null;
 					}),
 			);
+			this.trialLine(s);
 		}
 	}
 
