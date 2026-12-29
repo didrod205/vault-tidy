@@ -104,7 +104,7 @@ export default class VaultTidyPlugin extends Plugin {
 	}
 
 	async promptActivate() {
-		const key = await promptText(this.app, "Activate Vault Tidy Pro", "License key", "", "XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX");
+		const key = await promptText(this.app, "Activate Vault Tidy Pro", "License key", "", "VT-XXXXX-XXXXX-XXXXX-XXXXX");
 		if (!key) return;
 		try {
 			const name = `obsidian-${this.app.vault.getName()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -203,9 +203,9 @@ class UpgradeModal extends Modal {
 			"AI duplicate finder for synonyms, abbreviations and translations",
 			"Suggest tags for untagged notes, using the tags you already have",
 			"Up to 150 AI requests a day, no API key needed",
-			"The same key also unlocks Tapescript Pro and Tighten Pro (E:LAB Pro)",
+			"The same key also unlocks Pro in Tapescript, Tighten, Paste Kit and Mindline",
 		].forEach((t) => ul.createEl("li", { text: t }));
-		c.createEl("p", { cls: "vt-muted", text: "$4/month or $29/year. One key works in every E:LAB plugin. 30-day money-back guarantee." });
+		c.createEl("p", { cls: "vt-muted", text: "$29/year ($2.42 a month) or $4/month. 30-day money-back guarantee, cancel anytime. Your key appears right after checkout." });
 		new Setting(c)
 			.addButton((b) =>
 				b.setButtonText("I have a key").onClick(() => {
@@ -215,7 +215,7 @@ class UpgradeModal extends Modal {
 			)
 			.addButton((b) =>
 				b
-					.setButtonText("Get Pro")
+					.setButtonText("See plans")
 					.setCta()
 					.onClick(() => {
 						window.open(buyUrl(this.from));
